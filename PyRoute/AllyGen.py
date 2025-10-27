@@ -243,29 +243,45 @@ class AllyGen(object):
             two hex radius. Where the allegiances are the same, the area
             of control is contiguous. Every Non-aligned world is independent
         """
-        self.logger.info('Processing worlds for border drawing')
-        for star in self.galaxy.star_mapping.values():
-            alg = star.alg_code
-            # Skip the non-entity worlds
-            if AllyGen.is_unclaimed(alg):
-                continue
-            # Collapse non-aligned into each their own
-            if AllyGen.is_nonaligned(alg):
-                alg = self.nonAligned[0]
-            # Collapse same Aligned into one
-            alg = self._collapse_allegiance_if_needed(alg, match)
-
-            self.allyMap[(star.q, star.r)] = alg
-
-        # self._output_map(allyMap, 0)
-
-        self.allyMap = self.step_map(self.allyMap)
-        # self._output_map(allyMap, 1)
-
-        self.allyMap = self.step_map(self.allyMap)
-        # self._output_map(allyMap, 2)
-
-        self._generate_borders(self.allyMap)
+        self.logger.info('Processing worlds for border map drawing')
+    
+        # Create initial allegiance and star maps
+        allyMap, starMap, stars = self._unpack_stars_and_maps(match)
+    
+        # Convert the set-based allyMap to a simple allegiance map
+        for cand_hex in allyMap.keys():
+            if len(allyMap[cand_hex]) == 1:
+                allyMap[cand_hex] = allyMap[cand_hex].pop()[0]
+            else:
+                # For overlapping claims at distance 0 (worlds), keep the allegiance
+                allyList = sorted([algs for algs in allyMap[cand_hex]], key=itemgetter(1))
+                allyMap[cand_hex] = allyList[0][0]
+    
+        # Expand each world's control by 2 hex radius
+        # step_map expands by 1 hex, so call it twice for 2 hex radius
+        allyMap = self.step_map(allyMap)
+        allyMap = self.step_map(allyMap)
+    
+        # Non-aligned worlds are independent - reset their expanded territory
+        # back to just their own allegiance for non-contiguous control
+        for star in stars:
+            star_hex = (star.q, star.r)
+            if AllyGen.is_nonaligned(starMap[star_hex], True):
+                # Reset the 2-hex radius around non-aligned worlds to be independent
+                for dist in range(3):  # 0, 1, 2 hex distance
+                    if dist == 0:
+                        neighbor = star_hex
+                        allyMap[neighbor] = starMap[star_hex]
+                    else:
+                        neighbor = Hex.get_neighbor(star_hex, 4, dist)
+                        for direction in range(6):
+                            for _ in range(dist):
+                                if neighbor in allyMap:
+                                    allyMap[neighbor] = starMap[star_hex]
+                                neighbor = Hex.get_neighbor(neighbor, direction)
+    
+        self.allyMap = allyMap
+        self._generate_borders(allyMap)
 
     def _generate_borders(self, allyMap):
         """
